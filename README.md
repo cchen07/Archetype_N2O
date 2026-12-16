@@ -1,68 +1,107 @@
-# Repository for manuscript: Archetypal Microbiome Profiles as Indicators of Nitrous Oxide Emission States in Activated Sludge
+# Archetypal microbiome profiles and N₂O emissions
 
-Preprint on [arXiv](https://arxiv.org/abs/2606.18295)
+Code and data for the manuscript "Archetypal Microbiome Profiles of Activated Sludge Aligned with 
+Nitrous Oxide Emission States". The repository reproduces all figures of the manuscript and its 
+supplement as PDF files from the paired genus-level microbiome profiles and reactor data of two 
+water resource recovery facilities.
 
-This repository contains an archetypal analysis workflow for N2O-related microbial genus abundance datasets. The main notebook loads the 2 datasets, fits three archetypes for each dataset, and displays four diagnostic plots per dataset.
+## Reproduce the figures
 
-## Repository Layout
+Use Python 3.11.
 
-```text
-Repository/
-├── Code/
-│   ├── plot.ipynb
-│   └── plot_functions.py
-└── Data/
-    ├── X_genus_W.csv
-    ├── X_genus_U.csv
-    ├── Emission_W.csv
-    └── Emission_U.csv
+```sh
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python scripts/make_figures.py
 ```
 
-## Data
+`make_figures.py` runs the three analysis scripts below, writes ten PDF files to `figures/`.
 
-- `Data/X_genus_W.csv`: Werdhölzli (W) genus abundance matrix, with 37 samples and 2035 genus features.
-- `Data/X_genus_U.csv`: Uster (U) genus abundance matrix, with 46 samples and 556 genus features.
-- `Data/Emission_W.csv`: Werdhölzli emission metadata with `EF`, `Temp (°C)` and `class` columns.
-- `Data/Emission_U.csv`: Uster emission metadata with `Emission`, `Temp (°C)`, and `class` columns.
+| Manuscript item | File in `figures/` | Script |
+| --- | --- | --- |
+| Fig. 1 (reconstruction error) | `rescaled_RSS.pdf` | `archetypal_analysis.py` |
+| Fig. 2a (simplex) | `simplex_W_continuous_log_4A.pdf` | `archetypal_analysis.py` |
+| Fig. 2b (simplex) | `simplex_U_continuous_log_3A.pdf` | `archetypal_analysis.py` |
+| Fig. 3a (time series) | `ts_W_4A.pdf` | `archetypal_analysis.py` |
+| Fig. 3b (time series) | `ts_U_3A.pdf` | `archetypal_analysis.py` |
+| Fig. 4a (archetype compositions) | `heatmap_W_4A.pdf` | `archetypal_analysis.py` |
+| Fig. 4b (archetype compositions) | `heatmap_U_3A.pdf` | `archetypal_analysis.py` |
+| Fig. 5 (quantile regression) | `quantile_regression.pdf` | `quantile_regression.py` |
+| Supplementary Fig. 1 (genera) | `Bar_raw_W.pdf` | `genus_composition.py` |
+| Supplementary Fig. 2 (genera) | `Bar_raw_U2.pdf` | `genus_composition.py` |
 
-The W samples are indexed by date. The U samples are indexed by reactor/date labels such as `SBR1_2018-11-09`.
+Fig. 5 is drawn from the saved held-out predictions of the regression models
+(`data/quantile_regression/loo_predictions.csv`). Refitting the models needs a second environment
+and the TabPFN checkpoint (see [Quantile regression](#quantile-regression)).
 
-## Main Workflow
+## Contents
 
-Open and run:
+| Path | Content |
+| --- | --- |
+| `data/<plant>/genus_relative_abundance.csv` | Genus-level relative abundances, one row per sample |
+| `data/<plant>/reactor_data.csv` | N₂O–N load and seven operational variables paired with each sample |
+| `data/archetype_weights/<plant>/` | Archetype weights for two to seven archetypes and five random states, the predictors of the quantile regression |
+| `data/quantile_regression/loo_predictions.csv` | Held-out predictions of all regression models of the reported analysis |
+| `scripts/` | Analysis scripts (below) |
+| `figures/` | The ten PDF figures |
+| `requirements.txt` | Packages for the archetypal analysis and all figures |
+| `requirements-quantile-regression.txt` | Packages for refitting the quantile regression models |
 
-```text
-Code/plot.ipynb
+| Script | Purpose |
+| --- | --- |
+| `make_figures.py` | Runs the next three scripts and lists the ten figure files |
+| `archetypal_analysis.py` | Archetypal analysis of both plants: Figs. 1 to 4 |
+| `genus_composition.py` | Supplementary Figs. 1 and 2 |
+| `quantile_regression.py` | Leave-one-out quantile regression: Fig. 5 |
+| `archetype_weights.py` | Refits the 60 archetype weight sets in `data/archetype_weights` |
+| `prepare_werdhoelzli.py`, `prepare_uster.py` | Preparation of the tables in `data/` from the raw files |
+| `common.py`, `plot_helpers.py`, `figure_output.py` | Shared settings, plotting functions and PDF output |
+
+## Archetypal analysis
+
+```sh
+python scripts/archetypal_analysis.py
+python scripts/genus_composition.py
+python scripts/archetype_weights.py
 ```
 
-The notebook generates eight plots in total:
+`archetypal_analysis.py` fits archetypal analysis to the genus profiles of each plant without any
+emission or operational data. Every fit uses five furthest-sum initializations, with a tolerance of
+`1e-4` on the change in the residual sum of squares and at most 1,000 iterations.
+`archetype_weights.py` refits the 60 weight sets in `data/archetype_weights` and reports their
+largest difference from the stored sets; with `--output` it writes them.
 
-1. W archetype profile heatmap
-2. W simplex plot
-3. W stacked archetype composition over time with EF overlay
-4. W archetype coefficients vs temperature
-5. U archetype profile heatmap
-6. U simplex plot by reactor
-7. U stacked archetype composition by reactor with emission overlay
-8. U archetype coefficients vs temperature
+| Manuscript item | File |
+| --- | --- |
+| Archetype-weighted mean loads | `weighted_mean_loads.csv` |
+| Supplementary Tables 2 and 3 (sample weights) | `Werdhoelzli_sample_weights.csv`, `Uster_sample_weights.csv` |
+| Supplementary Tables 4 and 5 (archetype compositions) | `Werdhoelzli_archetype_profiles.csv`, `Uster_archetype_profiles.csv` |
 
-Each plot is in its own notebook cell so the outputs can be viewed separately.
+## Quantile regression
 
-## Plotting Functions
+The analysis compares three predictor sets in leave-one-out validation within each plant: the seven
+operational variables, the operational variables with all genus relative abundances, and the
+operational variables with the archetype weights. It uses TabPFN-3.5 and a quantile regression
+forest, both with random state 42, and averages the pinball loss over the 0.1, 0.5 and 0.9 quantiles
+and the held-out samples. Values for the archetype models are the mean and standard deviation over
+the five weight sets of each archetype count. The archetype weights are fitted on all samples of a
+plant before the splits; they do not use the loads.
 
-The reusable plotting and fitting code is in `Code/plot_functions.py`.
+```sh
+python scripts/quantile_regression.py
+```
 
-Key functions:
+Without options, the script recalculates the pinball losses from the saved held-out predictions,
+prints the mean losses and their reductions and writes Fig. 5. With `--output <folder>` it also 
+writes the loss tables as CSV files and two additional figures (absolute losses and loss reductions 
+on their own).
 
-- `plot_archetypes`: fit an archetypal analysis model.
-- `plot_archetype_profiles_heatmap`: fit archetypes and plot top genus profiles as a heatmap.
-- `plot_simplex`: show samples in a three-archetype simplex.
-- `plot_simplex_by_reactors`: show samples in a simplex with reactor-specific markers.
-- `plot_stack_bar`: plot stacked archetype coefficients over time.
-- `plot_stack_bar_by_reactors`: plot stacked coefficients separately by reactor.
-- `plot_coefficients_vs_continuous_panels`: compare archetype coefficients with a continuous emission variable.
+To refit all models, use a separate Python 3.11 environment with the packages in
+`requirements-quantile-regression.txt`, obtain the TabPFN-3.5 checkpoint
+`tabpfn-v3.5-20260909.safetensors` from Prior Labs and run:
 
-## Notes
-
-- The default number of archetypes in the notebook is `3`.
-- The heatmaps show the top `20` genera by mean archetype abundance.
+```sh
+python -m pip install -r requirements-quantile-regression.txt
+python scripts/quantile_regression.py --refit --checkpoint /path/to/tabpfn-v3.5-20260909.safetensors
+```

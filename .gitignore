@@ -1,1 +1,17 @@
-/.DS_Store
+# Optional outputs of the scripts (--tables, --output, --refit)
+/tables/
+/results/
+
+# Raw plant and sequencing files, model weights
+/data/raw/
+.model_cache/
+*.safetensors
+*.ckpt
+
+# Python and system files
+.venv*/
+venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store

@@ -1,0 +1,12 @@
+# Python 3.11, in an environment of its own. Only for refitting the quantile regression models
+# (scripts/quantile_regression.py --refit). Fig. 5 itself is drawn from the saved predictions
+# with the packages in requirements.txt.
+matplotlib==3.10.8
+numpy==2.3.2
+pandas==2.3.3
+quantile-forest==1.4.2
+scikit-learn==1.6.1
+scipy==1.16.1
+SciencePlots==2.2.2
+tabpfn==9.2.0
+torch==2.10.0
