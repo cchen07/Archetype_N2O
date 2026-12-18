@@ -12,14 +12,17 @@ import pandas as pd
 import scienceplots
 
 import plot_helpers as plots
-from common import (DATA, DESCRIPTIVE, LOAD, PLANT_LABELS, PLANTS, ROOT, SOURCE_LOAD, TO_G_N_PER_HOUR,
+from common import (DATA, DESCRIPTIVE, EMISSION_FACTOR, PLANT_LABELS, PLANTS, ROOT, SOURCE_EMISSION_FACTOR,
                     WEIGHT_SEEDS, fit_archetypes, read_plant, sample_ids)
 from figure_output import PDF_FONT_SETTINGS, save_pdf
 
 RSS_COUNTS = tuple(range(1, 8))
-COLOR_SETTINGS = dict(cmap="coolwarm", log_color=True, linthresh=200, vmin=0, vmax=2200)
-RECORDED = "N2O_load_recorded (gN/h)"
-PLOTTED = "N2O_load_plotted (gN/h)"
+# Color scales of the simplex figures: linear up to ``linthresh`` and logarithmic above it. The
+# emission factors at Uster are several times those at Werdhölzli, so each plant has its own range.
+COLOR_SETTINGS = {"Werdhoelzli": dict(cmap="coolwarm", log_color=True, linthresh=2, vmin=0, vmax=8,
+                                      cbar_ticks=(0, 1, 2, 4, 8)),
+                  "Uster": dict(cmap="coolwarm", log_color=True, linthresh=10, vmin=0, vmax=40,
+                                cbar_ticks=(0, 5, 10, 20, 40))}
 
 
 def labels(plant):
@@ -27,19 +30,14 @@ def labels(plant):
     return [f"{settings['prefix']}{number}" for number in range(1, settings["count"] + 1)]
 
 
-def save_figure(figure, folder, name):
-    save_pdf(figure, folder, name, dpi=600, bbox_inches="tight")
+def save_figure(figure, folder, name, bbox_inches="tight"):
+    save_pdf(figure, folder, name, dpi=600, bbox_inches=bbox_inches)
 
 
 def write_table(table, folder, name, **options):
     """Write ``table`` as ``<folder>/<name>.csv`` if a folder for the tables was given."""
     if folder is not None:
         table.to_csv(folder / f"{name}.csv", **options)
-
-
-def plotted_load(reactor):
-    """Loads as displayed: the figures and weighted means show negative loads as zero."""
-    return reactor[LOAD].clip(lower=0)
 
 
 def reconstruction_error(inputs, tables, figures):
@@ -65,22 +63,25 @@ def descriptive_fit(plant, genus, reactor, tables, figures):
     settings = DESCRIPTIVE[plant]
     prefix, names = settings["prefix"], labels(plant)
     model = fit_archetypes(genus, settings["count"], settings["seed"])
-    load = plotted_load(reactor).to_frame()
+    factor = reactor[[EMISSION_FACTOR]]
 
     if plant == "Werdhoelzli":
-        simplex = plots.plot_simplex4_continuous(model, load, sample_index=genus.index, col=LOAD,
-                                                 archetype_prefix=prefix, slice_levels=(), **COLOR_SETTINGS)
-        series = plots.plot_stack_bar_emission(model, load, archetype_prefix=prefix, colors=settings["colors"])
+        simplex = plots.plot_simplex4_continuous(model, factor, sample_index=genus.index, col=EMISSION_FACTOR,
+                                                 archetype_prefix=prefix, slice_levels=(),
+                                                 **COLOR_SETTINGS[plant])
+        series = plots.plot_stack_bar_emission(model, factor, archetype_prefix=prefix, colors=settings["colors"])
         heatmap = plots.plot_archetype_profiles_heatmap(genus, model, archetype_prefix=prefix)
     else:
-        simplex = plots.plot_simplex_continuous_by_reactors(model, load, sample_index=genus.index, col=LOAD,
-                                                            archetype_prefix=prefix, levels=4, **COLOR_SETTINGS)
-        series = plots.plot_stack_bar_by_reactors(model, load, sample_index=genus.index, emission_col=LOAD,
-                                                  ncols=3, fontsize=16, archetype_prefix=prefix,
-                                                  colors=settings["colors"])
+        simplex = plots.plot_simplex_continuous_by_reactors(model, factor, sample_index=genus.index,
+                                                            col=EMISSION_FACTOR, archetype_prefix=prefix, levels=4,
+                                                            **COLOR_SETTINGS[plant])
+        series = plots.plot_stack_bar_by_reactors(model, factor, sample_index=genus.index,
+                                                  emission_col=EMISSION_FACTOR, ncols=3, fontsize=16,
+                                                  archetype_prefix=prefix, colors=settings["colors"])
         heatmap = plots.plot_archetype_profiles_heatmap(genus, model, figsize=(5, 6.2), archetype_prefix=prefix)
     suffix = f"{settings['count']}A"
-    save_figure(simplex, figures, f"simplex_{prefix}_continuous_log_{suffix}")
+    # The simplex figures keep their full canvas, which has the same size at both plants.
+    save_figure(simplex, figures, f"simplex_{prefix}_continuous_log_{suffix}", bbox_inches=simplex.bbox_inches)
     save_figure(series, figures, f"ts_{prefix}_{suffix}")
     save_figure(heatmap, figures, f"heatmap_{prefix}_{suffix}")
 
@@ -88,8 +89,7 @@ def descriptive_fit(plant, genus, reactor, tables, figures):
     if plant == "Uster":
         weights.insert(0, "date", reactor["date"].to_numpy())
         weights.insert(0, "reactor", reactor["tank"].to_numpy())
-    weights[RECORDED] = reactor[LOAD].to_numpy()
-    weights[PLOTTED] = load[LOAD].to_numpy()
+    weights[SOURCE_EMISSION_FACTOR] = reactor[EMISSION_FACTOR].to_numpy()
     write_table(weights, tables, f"{plant}_sample_weights")
 
     profiles = pd.DataFrame(model.archetypes_.T, index=genus.columns.str.removeprefix("g__"), columns=names)
@@ -98,19 +98,19 @@ def descriptive_fit(plant, genus, reactor, tables, figures):
     return weights
 
 
-def weighted_mean_loads(all_weights):
-    """Archetype-weighted mean of the plotted loads, sum(w * E) / sum(w)."""
+def weighted_mean_emission_factors(all_weights):
+    """Archetype-weighted mean of the emission factors, sum(w * E) / sum(w)."""
     rows = []
     for plant, weights in all_weights.items():
         dominant = weights[labels(plant)].idxmax(axis=1)
         for name in labels(plant):
             rows.append({"plant": plant, "archetype": name,
-                         "weighted_mean_load (gN/h)": np.average(weights[PLOTTED], weights=weights[name]),
+                         "weighted_mean_EF (%)": np.average(weights[SOURCE_EMISSION_FACTOR], weights=weights[name]),
                          "sum_of_weights": weights[name].sum(),
                          "n_samples_dominant": int((dominant == name).sum()),
-                         "median_load_dominant (gN/h)": weights.loc[dominant == name, PLOTTED].median(),
-                         "min_load_dominant (gN/h)": weights.loc[dominant == name, PLOTTED].min(),
-                         "max_load_dominant (gN/h)": weights.loc[dominant == name, PLOTTED].max()})
+                         "median_EF_dominant (%)": weights.loc[dominant == name, SOURCE_EMISSION_FACTOR].median(),
+                         "min_EF_dominant (%)": weights.loc[dominant == name, SOURCE_EMISSION_FACTOR].min(),
+                         "max_EF_dominant (%)": weights.loc[dominant == name, SOURCE_EMISSION_FACTOR].max()})
     return pd.DataFrame(rows)
 
 
@@ -163,9 +163,9 @@ def main():
 
     all_weights = {plant: descriptive_fit(plant, *inputs[plant], args.tables, args.figures) for plant in PLANTS}
 
-    means = weighted_mean_loads(all_weights)
-    write_table(means, args.tables, "weighted_mean_loads", index=False)
-    print(means.round(1).to_string(index=False), "\n")
+    means = weighted_mean_emission_factors(all_weights)
+    write_table(means, args.tables, "weighted_mean_emission_factors", index=False)
+    print(means.round(2).to_string(index=False), "\n")
 
     sensitivity = weight_sensitivity(all_weights, args.data_dir)
     write_table(sensitivity, args.tables, "weight_sensitivity", index=False)

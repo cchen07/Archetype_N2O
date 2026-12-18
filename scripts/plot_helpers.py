@@ -32,6 +32,44 @@ def _archetype_colors(n_archetypes: int, colors=None) -> list[str]:
     return list(colors)
 
 
+def _set_colorbar_ticks(cbar, ticks) -> None:
+    """Label the colorbar at ``ticks`` with plain numbers instead of the default powers of ten."""
+    if ticks is not None:
+        cbar.set_ticks(list(ticks), labels=[f'{tick:g}' for tick in ticks])
+        cbar.minorticks_off()
+
+
+# The two simplex figures (Fig. 2a and 2b) share one canvas and one colorbar position, so that the
+# colorbars, fonts and markers have the same size when both panels are placed at the same width.
+# All values are in inches; the positions are left, bottom, width, height on the canvas.
+SIMPLEX_FIGSIZE = (5.3, 3.8)
+SIMPLEX_COLORBAR_AXES = (4.64, 0.40, 0.14, 3.00)
+SIMPLEX_COLORBAR_LABEL = 0.26  # distance of the axis label from the colorbar
+SIMPLEX4_AXES = (0.435, -0.538, 4.30, 4.30)
+SIMPLEX3_AXES = (0.30, 0.095, 4.00, 3.54)
+SIMPLEX_FONT_SIZE = 12
+
+
+def _simplex_axes(fig, position, **options):
+    """Add axes at ``position`` (inches) to the canvas of a simplex figure."""
+    width, height = fig.get_size_inches()
+    left, bottom, axes_width, axes_height = position
+    return fig.add_axes((left / width, bottom / height, axes_width / width, axes_height / height), **options)
+
+
+def _simplex_colorbar(fig, norm, cmap, label, ticks, alpha=0.8):
+    """Add the colorbar of a simplex figure at ``SIMPLEX_COLORBAR_AXES``."""
+    mappable = plt.cm.ScalarMappable(norm=norm, cmap=cmap)
+    mappable.set_array([])
+    cbar = fig.colorbar(mappable, cax=_simplex_axes(fig, SIMPLEX_COLORBAR_AXES), alpha=alpha)
+    _set_colorbar_ticks(cbar, ticks)
+    cbar.ax.tick_params(labelsize=SIMPLEX_FONT_SIZE)
+    cbar.set_label(label, size=SIMPLEX_FONT_SIZE)
+    # The same distance at both plants, whatever the width of the tick labels.
+    cbar.ax.yaxis.set_label_coords(1 + SIMPLEX_COLORBAR_LABEL / SIMPLEX_COLORBAR_AXES[2], 0.5)
+    return cbar
+
+
 def plot_simplex4_continuous(aa, meta: pd.DataFrame | None = None,
                              sample_index=None,
                              s: int = 50,
@@ -45,6 +83,7 @@ def plot_simplex4_continuous(aa, meta: pd.DataFrame | None = None,
                              log_color: bool = False,
                              linthresh: float | None = None,
                              *,
+                             cbar_ticks=None,
                              slice_levels=(0.25, 0.50, 0.75),
                              show: bool = False):
     """Draw the four-archetype simplex with an orthographic projection."""
@@ -137,8 +176,8 @@ def plot_simplex4_continuous(aa, meta: pd.DataFrame | None = None,
     if levels.ndim != 1 or not np.all((levels > 0) & (levels < 1)):
         raise ValueError("slice_levels must be a sequence of fractions between 0 and 1.")
 
-    fig = plt.figure(figsize=(5.5, 4.5))
-    ax = fig.add_subplot(111, projection='3d', proj_type='ortho')
+    fig = plt.figure(figsize=SIMPLEX_FIGSIZE)
+    ax = _simplex_axes(fig, SIMPLEX4_AXES, projection='3d', proj_type='ortho')
     ax.view_init(elev=26, azim=-50)
     center = V.mean(axis=0)
     radius = np.linalg.norm(V - center, axis=1).max()
@@ -165,17 +204,12 @@ def plot_simplex4_continuous(aa, meta: pd.DataFrame | None = None,
         )
 
     if finite.any():
-        sc = ax.scatter(
+        ax.scatter(
             coords[finite, 0], coords[finite, 1], coords[finite, 2],
             s=s, alpha=alpha, c=cont_vals[finite], cmap=cm,
             norm=norm, depthshade=False, edgecolors='none', label='Samples',
         )
-        cbar = fig.colorbar(
-            sc, ax=ax, shrink=0.72, pad=0.025, fraction=0.055, aspect=28,
-            panchor=False,
-        )
-        cbar.ax.tick_params(labelsize=12)
-        cbar.set_label(cbar_label, size=12)
+        _simplex_colorbar(fig, norm, cm, cbar_label, cbar_ticks, alpha=alpha)
 
     if (~finite).any():
         ax.scatter(
@@ -193,7 +227,6 @@ def plot_simplex4_continuous(aa, meta: pd.DataFrame | None = None,
         )
 
     ax.axis('off')
-    fig.tight_layout()
     if show:
         plt.show()
 
@@ -212,7 +245,8 @@ def plot_simplex_continuous_by_reactors(aa, meta,
                                         vmax: float | None = None,
                                         archetype_prefix: str = 'A',
                                         log_color: bool = False,
-                                        linthresh: float | None = None):
+                                        linthresh: float | None = None,
+                                        cbar_ticks=None):
     """
     Plot samples in a 2-D simplex (equilateral triangle) for *three* archetypes,
     colored by a continuous variable, with different markers for reactors.
@@ -363,7 +397,8 @@ def plot_simplex_continuous_by_reactors(aa, meta,
     }
 
     # plot
-    fig, ax = plt.subplots(figsize=(5.5, 4.5))
+    fig = plt.figure(figsize=SIMPLEX_FIGSIZE)
+    ax = _simplex_axes(fig, SIMPLEX3_AXES)
 
     # Share the color normalization across all reactor-specific scatters.
     for g in group_names:
@@ -422,12 +457,8 @@ def plot_simplex_continuous_by_reactors(aa, meta,
     ax.axis("off")
 
     # An independent mappable also supports an entirely missing column.
-    sm = plt.cm.ScalarMappable(norm=norm, cmap=cm)
-    sm.set_array([])
-    cbar = fig.colorbar(sm, ax=ax, shrink=0.75, alpha=0.8)
     cbar_label = '$N_2O$ Emission Factor (-)' if col.strip().lower() == 'ef' else col
-    cbar.ax.tick_params(labelsize=12)
-    cbar.set_label(cbar_label, size=12)
+    _simplex_colorbar(fig, norm, cm, cbar_label, cbar_ticks)
 
     group_handles = [
         Line2D(
@@ -446,7 +477,6 @@ def plot_simplex_continuous_by_reactors(aa, meta,
             frameon=False, fontsize=10,
         )
 
-    plt.tight_layout()
     return fig
 
 
@@ -459,7 +489,7 @@ def plot_stack_bar_emission(aa, meta, archetype_prefix: str = 'A', colors=None):
     aa : fitted AA object
         Must have attribute ``coefficients_`` with shape (n_samples, n_archetypes).
     meta : pandas.DataFrame
-        Metadata table. Must contain the column ``'Emission (gN/h)'``.
+        Metadata table. Must contain the column ``'Emission Factor (%)'``.
     archetype_prefix : str, default='A'
         Prefix used for archetype labels on the plot (e.g. 'W' or 'U').
     colors : sequence of colors, optional
@@ -471,7 +501,7 @@ def plot_stack_bar_emission(aa, meta, archetype_prefix: str = 'A', colors=None):
     a_labels = _archetype_labels(aa.n_archetypes, archetype_prefix)
     archetype_label_map = dict(zip(a_cols, a_labels))
     alpha_df = pd.DataFrame(aa.coefficients_, columns=a_cols)
-    alpha_df['Emission (gN/h)'] = pd.to_numeric(meta['Emission (gN/h)'], errors='coerce').values
+    alpha_df['Emission Factor (%)'] = pd.to_numeric(meta['Emission Factor (%)'], errors='coerce').values
     alpha_df['Date'] = meta.index.strftime('%Y-%m-%d')
 
     # Bars
@@ -484,9 +514,9 @@ def plot_stack_bar_emission(aa, meta, archetype_prefix: str = 'A', colors=None):
     # Line on secondary y
     ax2 = ax.twinx()
     x = np.arange(len(alpha_df))  # bar centers
-    ax2.plot(x, alpha_df['Emission (gN/h)'], marker='o', color='k', markersize=3, linewidth=1,
-            label='Emission (gN/h)', zorder=5)
-    ax2.set_ylabel('$N_2O$ Emission (gN/h)')
+    ax2.plot(x, alpha_df['Emission Factor (%)'], marker='o', color='k', markersize=3, linewidth=1,
+            label='Emission Factor (%)', zorder=5)
+    ax2.set_ylabel('$N_2O$ Emission Factor (%)')
     ax2.set_xlim(ax.get_xlim())
 
     # Legend outside (top-right), combining bars + line
@@ -506,14 +536,14 @@ def plot_stack_bar_emission(aa, meta, archetype_prefix: str = 'A', colors=None):
 
 def plot_stack_bar_by_reactors(aa, meta: pd.DataFrame,
                                sample_index: pd.Index | None = None,
-                               emission_col: str = 'Emission (gN/h)',
+                               emission_col: str = 'Emission Factor (%)',
                                meta_key: str | None = None,
                                ncols: int = 2,
                                date_fmt: str = '%Y-%m-%d',
                                fontsize: int = 15,
                                archetype_prefix: str = 'A',
                                colors=None):
-    """Plot archetype weights and emission loads separately for each reactor.
+    """Plot archetype weights and emission factors separately for each reactor.
 
     ``colors`` gives one bar color per archetype, in the order of the archetypes.
     """
@@ -702,7 +732,7 @@ def plot_stack_bar_by_reactors(aa, meta: pd.DataFrame,
             ax2 = axes2_grid[r][c]
             if ax2 is not None:
                 if c == last_c:
-                    ax2.set_ylabel('$N_2O$ Emission (gN/h)', fontsize=fontsize)
+                    ax2.set_ylabel('$N_2O$ Emission Factor (%)', fontsize=fontsize)
                     ax2.tick_params(labelright=True, labelsize=fontsize)
                     ax2.spines['right'].set_visible(True)
                 else:

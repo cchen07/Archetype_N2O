@@ -16,7 +16,7 @@ N_GENERA = {"Werdhoelzli": 2035, "Uster": 556}
 AA_SETTINGS = dict(tol=1e-4, max_iter=1000, n_init=5, init="furthest_sum")
 # Archetype count, random state and label prefix of the two descriptive fits, and the colors of
 # their archetypes in the time-series figures. Orange marks the archetype associated with the
-# highest N2O-N loads of each plant (W4 and U3).
+# highest N2O emission factors of each plant (W4 and U3).
 BLUE, GREEN, ORANGE, PINK = "#0072B2", "#009E73", "#D55E00", "#CC79A7"
 DESCRIPTIVE = {"Werdhoelzli": dict(count=4, seed=0, prefix="W", colors=(BLUE, GREEN, PINK, ORANGE)),
                "Uster": dict(count=3, seed=42, prefix="U", colors=(BLUE, GREEN, ORANGE))}
@@ -24,9 +24,13 @@ DESCRIPTIVE = {"Werdhoelzli": dict(count=4, seed=0, prefix="W", colors=(BLUE, GR
 WEIGHT_COUNTS = tuple(range(2, 8))
 WEIGHT_SEEDS = tuple(range(5))
 
-LOAD = "Emission (gN/h)"
-SOURCE_LOAD = {"Werdhoelzli": "N2O_load (gN/h)", "Uster": "N2O_load (kgN/day)"}
-TO_G_N_PER_HOUR = {"Werdhoelzli": 1.0, "Uster": 1000 / 24}
+# N2O emission factor: N2O-N load as a percentage of the influent total nitrogen load, which is the
+# influent NH4-N load times the mean TN/NH4-N ratio of the plant's primary effluent.
+EMISSION_FACTOR = "Emission Factor (%)"
+SOURCE_EMISSION_FACTOR = "N2O_EF (%)"
+N2O_LOAD = "N2O_load (gN/h)"
+INFLUENT_NH4_LOAD = "influent_NH4_load (gN/h)"
+TN_PER_NH4 = {"Werdhoelzli": 1.402, "Uster": 1.554}
 
 
 def read_plant(plant, data_dir=DATA):
@@ -34,7 +38,7 @@ def read_plant(plant, data_dir=DATA):
 
     Rows follow the genus table. Werdhölzli rows are indexed by sampling date
     and Uster rows by ``<reactor>_<date>``. The reactor table gains the
-    N2O-N load in g N/h under ``LOAD``.
+    N2O emission factor in percent under ``EMISSION_FACTOR``.
     """
     folder = Path(data_dir) / plant
     genus = pd.read_csv(folder / "genus_relative_abundance.csv", index_col=0, float_precision="round_trip")
@@ -46,7 +50,10 @@ def read_plant(plant, data_dir=DATA):
     if not np.allclose(genus.sum(axis=1), 1, atol=1e-9) or (genus.to_numpy() < 0).any():
         raise ValueError(f"The {plant} genus profiles are not relative abundances.")
     reactor = reactor.loc[genus.index].copy()
-    reactor[LOAD] = reactor[SOURCE_LOAD[plant]] * TO_G_N_PER_HOUR[plant]
+    factor = 100 * reactor[N2O_LOAD].clip(lower=0) / (reactor[INFLUENT_NH4_LOAD] * TN_PER_NH4[plant])
+    if not np.allclose(reactor[SOURCE_EMISSION_FACTOR], factor, rtol=1e-3, atol=1e-9):
+        raise ValueError(f"The {plant} emission factors do not follow from the loads in the reactor table.")
+    reactor[EMISSION_FACTOR] = reactor[SOURCE_EMISSION_FACTOR]
     if plant == "Werdhoelzli":
         genus.index = reactor.index = pd.to_datetime(genus.index)
     return genus, reactor

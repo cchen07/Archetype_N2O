@@ -40,14 +40,13 @@ MODELS = {"tabpfn": "TabPFN", "random_forest": "QRF"}
 COLORS = {"tabpfn": "#0072B2", "random_forest": "#D55E00"}
 MODEL_STYLES = {"tabpfn": {"marker": "o", "linestyle": "-"},
                 "random_forest": {"marker": "s", "linestyle": "--"}}
-LOSS_LABEL = r"Mean pinball loss (g N h$^{-1}$)"
+LOSS_LABEL = "Mean pinball loss (percentage points)"
 REDUCTION_LABEL = "Mean pinball loss reduction"
 COUNTS = tuple(range(2, 8))
 WEIGHT_SEEDS = tuple(range(5))
 MODEL_SEED = 42
 QUANTILES = (0.1, 0.5, 0.9)
-TARGETS = {"Werdhoelzli": "N2O_load (gN/h)", "Uster": "N2O_load (kgN/day)"}
-TO_KG_N_PER_DAY = {"Werdhoelzli": 0.024, "Uster": 1.0}
+TARGET = "N2O_EF (%)"
 NH4_LOAD = {"Werdhoelzli": "NH4_load (kg/min)", "Uster": "NH4_load (reported mg/L)"}
 OPERATING = ["O2 (mg/L)", "NH4+ (mg/L)", "NO3- (mg/L)", "TS (g/L)", "Temp (°C)", "Q (L/s)"]
 REFERENCES = [("environment_only", "Operational only", "--"),
@@ -61,17 +60,14 @@ REPRODUCIBLE_VERSIONS = {
     "tabpfn": "9.2.0", "quantile-forest": "1.4.2", "scikit-learn": "1.6.1", "scipy": "1.16.1",
 }
 
-# Keep the saved fit format compatible with runs started before the unit change.
-FIT_UNIT = "kgN/d"
-REPORT_UNIT = "gN/h"
-TO_REPORT_UNIT = {FIT_UNIT: 1000 / 24, "gN/d": 1 / 24, REPORT_UNIT: 1}
-OBSERVED_LOAD = "observed_load"
-QUANTILE_LOADS = ["predicted_q10", "predicted_q50", "predicted_q90"]
-OBSERVED = f"{OBSERVED_LOAD} ({REPORT_UNIT})"
-PREDICTIONS = [f"{name} ({REPORT_UNIT})" for name in QUANTILE_LOADS]
-LOSS = f"mean_pinball_loss ({REPORT_UNIT})"
-SAMPLE_LOSS = f"sample_mean_pinball_loss ({REPORT_UNIT})"
-LOSS_SD = f"archetype_seed_SD_mean_pinball_loss ({REPORT_UNIT})"
+# The emission factor is fitted and reported in percent, so a pinball loss is in percentage points.
+UNIT = "%"
+LOSS_UNIT = "percentage points"
+OBSERVED = f"observed_EF ({UNIT})"
+PREDICTIONS = [f"{name} ({UNIT})" for name in ("predicted_q10", "predicted_q50", "predicted_q90")]
+LOSS = f"mean_pinball_loss ({LOSS_UNIT})"
+SAMPLE_LOSS = f"sample_mean_pinball_loss ({LOSS_UNIT})"
+LOSS_SD = f"archetype_seed_SD_mean_pinball_loss ({LOSS_UNIT})"
 REDUCTION = "mean_pinball_loss_reduction (%)"
 REDUCTION_SD = "archetype_seed_SD_pinball_loss_reduction (percentage points)"
 GROUP_KEYS = ["plant", "model_key", "plot_group", "archetype_seed"]
@@ -141,7 +137,7 @@ def prepare_inputs(data_dir):
         require(genus.shape[1] == GENUS_FEATURES[plant] and np.isfinite(genus).all().all(),
                 f"Invalid abundance predictors in {genus_path}")
         operational = measured[[NH4_LOAD[plant], *OPERATING]]
-        target = measured[TARGETS[plant]]
+        target = measured[TARGET]
         require(np.isfinite(operational).all().all() and np.isfinite(target).all(), f"Invalid values in {measurements_path}")
         files.extend((measurements_path, genus_path))
         inputs[plant, "environment_only", None] = (operational, target, "environment_only", None)
@@ -187,7 +183,6 @@ def fit_setting(job, matrix, target, driver_set, count, checkpoint, held_out_ind
 
         model = RandomForestQuantileRegressor(**QRF_SETTINGS)
 
-    factor = TO_KG_N_PER_DAY[plant]
     indices = np.arange(len(matrix))
     rows = []
     for index in indices if held_out_indices is None else held_out_indices:
@@ -198,15 +193,13 @@ def fit_setting(job, matrix, target, driver_set, count, checkpoint, held_out_ind
             prediction = np.column_stack(model.predict(held_out, output_type="quantiles", quantiles=list(QUANTILES)))[0]
         else:
             prediction = model.predict(held_out, **QRF_PREDICT)[0]
-        # Convert Werdhoelzli to kg N/d after fitting in its original g N/h units.
-        prediction = prediction.astype(float) * factor
+        prediction = prediction.astype(float)
         require(np.isfinite(prediction).all() and (np.diff(prediction) >= 0).all(), f"Invalid quantiles in {job}")
         rows.append({"plant": plant, "model_key": f"{algorithm}_{driver_set}", "plot_group": group,
                      "driver_set": driver_set, "n_archetypes": count, "n_drivers": matrix.shape[1],
                      "model_seed": MODEL_SEED, "archetype_seed": weight_seed, "fold": index + 1,
                      "sample_id": matrix.index[index], "n_train": len(training), "validation": "leave_one_out",
-                     "target_unit": FIT_UNIT, f"{OBSERVED_LOAD} ({FIT_UNIT})": float(target.iloc[index]) * factor,
-                     **{f"{name} ({FIT_UNIT})": value for name, value in zip(QUANTILE_LOADS, prediction)}})
+                     "target_unit": UNIT, OBSERVED: float(target.iloc[index]), **dict(zip(PREDICTIONS, prediction))})
     return pd.DataFrame(rows)
 
 
@@ -275,18 +268,16 @@ def fit_all(data_dir, checkpoint, output, workers):
     return pd.concat([pd.read_csv(run_file(output, job), float_precision="round_trip") for job in jobs], ignore_index=True)
 
 
-def saved_columns(unit=REPORT_UNIT):
+def saved_columns():
     """Columns of loo_predictions.csv; the other columns of a fit follow from them."""
-    return [*SAVED_KEYS, *(f"{name} ({unit})" for name in (OBSERVED_LOAD, *QUANTILE_LOADS))]
+    return [*SAVED_KEYS, OBSERVED, *PREDICTIONS]
 
 
 def restore_columns(predictions):
     """Add the columns that loo_predictions.csv leaves out to the saved predictions."""
     if "target_unit" in predictions:  # The complete table of a refit.
         return predictions
-    prefix = f"{OBSERVED_LOAD} ("
-    units = [name.removeprefix(prefix).removesuffix(")") for name in predictions if name.startswith(prefix)]
-    require(len(units) == 1 and list(predictions.columns) == saved_columns(units[0]),
+    require(list(predictions.columns) == saved_columns(),
             f"Expected the columns {saved_columns()} in the saved predictions")
     predictions = predictions.copy()
     count = predictions.n_archetypes.astype("Int64")
@@ -299,24 +290,14 @@ def restore_columns(predictions):
     predictions["fold"] = predictions.groupby(GROUP_KEYS, dropna=False).cumcount() + 1
     predictions["n_train"] = predictions.plant.map(PLANTS) - 1
     predictions["validation"] = "leave_one_out"
-    predictions["target_unit"] = units[0]
+    predictions["target_unit"] = UNIT
     return predictions
 
 
 def summarize(predictions):
     """Audit the fixed folds and calculate one pinball-loss score per weight run."""
     predictions = restore_columns(predictions).copy()
-    units = set(predictions.target_unit)
-    require(len(units) == 1 and units.issubset(TO_REPORT_UNIT), "All predictions must use one unit, kgN/d, gN/d, or gN/h")
-    source_unit, = units
-    if source_unit != REPORT_UNIT:
-        suffix = f" ({source_unit})"
-        columns = {name: name.removesuffix(suffix) + f" ({REPORT_UNIT})"
-                   for name in predictions if name.endswith(suffix)}
-        require(set(columns.values()).isdisjoint(predictions.columns), "Found conflicting load columns")
-        predictions = predictions.rename(columns=columns)
-        predictions[list(columns.values())] *= TO_REPORT_UNIT[source_unit]
-        predictions["target_unit"] = REPORT_UNIT
+    require(set(predictions.target_unit) == {UNIT}, "All predictions must be emission factors in percent")
     predictions[["archetype_seed", "n_archetypes"]] = predictions[["archetype_seed", "n_archetypes"]].astype("Int64")
     require(predictions.model_seed.eq(MODEL_SEED).all() and predictions.validation.eq("leave_one_out").all(),
             "Predictions must use model seed 42 and leave-one-out validation")
@@ -347,7 +328,7 @@ def summarize(predictions):
         reference = expected_by_plant[plant]
         require(run.sample_id.tolist() == reference.sample_id.tolist()
                 and np.allclose(run[OBSERVED], reference[OBSERVED], rtol=1e-12, atol=1e-12),
-                f"Held-out samples or observed loads differ for {plant}")
+                f"Held-out samples or observed emission factors differ for {plant}")
 
     fitted = predictions[PREDICTIONS].to_numpy()
     residuals = predictions[OBSERVED].to_numpy()[:, None] - fitted
@@ -366,7 +347,7 @@ def summarize(predictions):
 def reductions(scores):
     scores = scores.assign(algorithm=scores.model_key.str.extract(r"^(tabpfn|random_forest)_", expand=False))
     baseline_keys = ["plant", "algorithm", "model_seed"]
-    baseline_label = f"operational_only_loss ({REPORT_UNIT})"
+    baseline_label = f"operational_only_loss ({LOSS_UNIT})"
     baseline = scores.loc[scores.driver_set.eq("environment_only"), [*baseline_keys, LOSS]].rename(columns={LOSS: baseline_label})
     keys = [*baseline_keys, "n_archetypes", "n_samples"]
     augmented = scores.loc[scores.driver_set.eq("all_drivers"), [*keys, "archetype_seed", LOSS]]
