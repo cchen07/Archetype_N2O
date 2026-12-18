@@ -55,7 +55,6 @@ and the TabPFN checkpoint (see [Quantile regression](#quantile-regression)).
 | `genus_composition.py` | Supplementary Figs. 1 and 2 |
 | `quantile_regression.py` | Leave-one-out quantile regression: Fig. 5 |
 | `archetype_weights.py` | Refits the 60 archetype weight sets in `data/archetype_weights` |
-| `prepare_werdhoelzli.py`, `prepare_uster.py` | Preparation of the tables in `data/` from the raw files |
 | `common.py`, `plot_helpers.py`, `figure_output.py` | Shared settings, plotting functions and PDF output |
 
 ## Archetypal analysis
