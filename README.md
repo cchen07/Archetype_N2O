@@ -58,23 +58,6 @@ and the TabPFN checkpoint (see [Quantile regression](#quantile-regression)).
 | `prepare_werdhoelzli.py`, `prepare_uster.py` | Preparation of the tables in `data/` from the raw files |
 | `common.py`, `plot_helpers.py`, `figure_output.py` | Shared settings, plotting functions and PDF output |
 
-## Emission factor
-
-The N₂O emission factor (EF) of a sample is its N₂O–N load as a percentage of the influent total
-nitrogen load:
-
-```
-N2O_EF (%) = 100 × N2O_load (gN/h) / (influent_NH4_load (gN/h) × r)
-```
-
-The three columns are in `data/<plant>/reactor_data.csv`. Both loads are centered seven-day means
-around the sampling date. At Werdhölzli, the influent NH₄–N load is the load signal of the process
-control system of the plant (the same values as `NH4_load (kg/min)`); at Uster, it is the inflow to
-the reactor times the NH₄–N concentration of the primary effluent measured by the online sensor.
-`r` is the mean TN/NH₄–N ratio of the laboratory samples of the primary effluent taken during the
-sampling period of the plant: 1.402 at Werdhölzli (98 samples) and 1.554 at Uster (36 samples). One
-negative N₂O–N load at Werdhölzli gives an EF of zero.
-
 ## Archetypal analysis
 
 ```sh
